@@ -32,11 +32,29 @@ ABI of `wassel:guest/application@0.1.0` and `wassel:database/sql@0.1.0` directly
 It assumes one active request per instance and retains result buffers through
 the canonical post-return call.
 
-The article supplement's `plugins/go/build.sh` pins Go 1.27.2, embeds
-the `guest` world from `supplement/wit`, and attaches Wasmtime's Preview 1
-reactor adapter for the standard Go runtime. The host must provide WASI 0.2
-runtime services and the SQL import. `supplement/link.sh` composes the guest
-with the transport to export `wasi:http/handler@0.3.0`.
+Use Go 1.27.2 and the `article` branch of
+[sdk-rust](https://github.com/wasselteam/sdk-rust/tree/article/p3) for
+the WIT and the transport. From the Go application directory, set `sdk` to
+the absolute path of this checkout and `p3` to that of `sdk-rust/p3`.
+Install the Rust `wasm32-unknown-unknown` target first.
+
+```bash
+set -euo pipefail
+go mod edit -replace="github.com/wasselteam/sdk-go=$sdk"
+go mod tidy
+adapter=wasi_snapshot_preview1.reactor.wasm
+curl -fsSLO "https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.0/$adapter"
+echo "f3040b20214490680e9c4b9ddd1e7650ad66aa0a550062cfd9a161e43dd11772  $adapter" | sha256sum -c -
+GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared \
+  -ldflags="-s -w -D $(python3 "$sdk/adapter.py" --data-start)" -o core.wasm .
+wasm-tools print core.wasm | python3 "$sdk/adapter.py" |
+  wasm-tools component embed "$p3/guest-wit" --world guest -o embedded.wasm
+wasm-tools component new embedded.wasm --adapt "wasi_snapshot_preview1=$adapter" -o guest.wasm
+"$p3/link.sh" guest.wasm plugin.wasm
+```
+
+`plugin.wasm` exports `wasi:http/handler@0.3.0`. The host must provide WASI
+0.2 runtime services and the SQL import.
 
 The Wasmtime 52.0.0 adapter allocates its stack and state before Go can
 serve a call to `cabi_realloc`. Its allocator must also stay clear of Go's
